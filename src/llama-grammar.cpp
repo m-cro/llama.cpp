@@ -34,15 +34,14 @@ static std::pair<uint32_t, const char *> decode_utf8(const char * src) {
     return std::make_pair(value, pos);
 }
 
-std::pair<std::vector<uint32_t>, llama_partial_utf8> llama_grammar_decode_utf8(
-        const std::string  & src,
-        llama_partial_utf8   partial_start) {
-    static const int      lookup[] = { 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 2, 3, 4 };
-    const char          * pos      = src.c_str();
-    std::vector<uint32_t> code_points;
+static llama_partial_utf8 llama_grammar_decode_utf8_into(
+        const std::string     & src,
+        llama_partial_utf8      partial_start,
+        std::vector<uint32_t> & code_points) {
+    static const int lookup[] = { 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 2, 3, 4 };
+    const char * pos = src.c_str();
+    const size_t start_size = code_points.size();
 
-    // common english strings have the same number of codepoints and bytes. `+ 1` for the terminating 0.
-    code_points.reserve(src.size() + 1);
     uint32_t value    = partial_start.value;
     int      n_remain = partial_start.n_remain;
 
@@ -52,7 +51,7 @@ std::pair<std::vector<uint32_t>, llama_partial_utf8> llama_grammar_decode_utf8(
         if ((next_byte >> 6) != 2) {
             // invalid sequence, abort
             code_points.push_back(0);
-            return std::make_pair(std::move(code_points), llama_partial_utf8{ 0, -1 });
+            return llama_partial_utf8{ 0, -1 };
         }
         value = (value << 6) + (next_byte & 0x3F);
         ++pos;
@@ -71,9 +70,9 @@ std::pair<std::vector<uint32_t>, llama_partial_utf8> llama_grammar_decode_utf8(
 
         if (n_remain < 0) {
             // invalid sequence, abort
-            code_points.clear();
+            code_points.resize(start_size);
             code_points.push_back(0);
-            return std::make_pair(std::move(code_points), llama_partial_utf8{ 0, n_remain });
+            return llama_partial_utf8{ 0, n_remain };
         }
 
         uint8_t mask  = (1 << (7 - n_remain)) - 1;
@@ -91,7 +90,17 @@ std::pair<std::vector<uint32_t>, llama_partial_utf8> llama_grammar_decode_utf8(
     }
     code_points.push_back(0);
 
-    return std::make_pair(std::move(code_points), llama_partial_utf8{ value, n_remain });
+    return llama_partial_utf8{ value, n_remain };
+}
+
+std::pair<std::vector<uint32_t>, llama_partial_utf8> llama_grammar_decode_utf8(
+        const std::string  & src,
+        llama_partial_utf8   partial_start) {
+    std::vector<uint32_t> code_points;
+    // reserve one code point per byte plus the terminator
+    code_points.reserve(src.size() + 1);
+    const auto partial = llama_grammar_decode_utf8_into(src, partial_start, code_points);
+    return std::make_pair(std::move(code_points), partial);
 }
 
 static bool is_digit_char(char c) {
@@ -1696,8 +1705,11 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
         }
     }
 
-    std::vector<std::pair<std::vector<uint32_t>, llama_partial_utf8>> candidates_decoded;
-    candidates_decoded.reserve(cur_p->size);
+    std::vector<uint32_t> cp_buf;
+    cp_buf.reserve(cur_p->size * 4);
+
+    std::vector<size_t> cp_offsets;
+    cp_offsets.reserve(cur_p->size);
 
     llama_grammar_candidates candidates_grammar;
     candidates_grammar.reserve(cur_p->size);
@@ -1713,10 +1725,16 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
         } else if (piece.empty() || piece[0] == 0) {
             cur_p->data[i].logit = -INFINITY;
         } else {
-            candidates_decoded.push_back(llama_grammar_decode_utf8(piece, grammar.partial_utf8));
-            candidates_grammar.push_back({ i, candidates_decoded.back().first.data(), candidates_decoded.back().second, id,
+            cp_offsets.push_back(cp_buf.size());
+            const auto partial = llama_grammar_decode_utf8_into(piece, grammar.partial_utf8, cp_buf);
+            candidates_grammar.push_back({ i, nullptr, partial, id,
                                            llama_grammar_is_opaque(grammar, id) });
         }
+    }
+
+    // take pointers only after cp_buf has finished growing
+    for (size_t i = 0; i < candidates_grammar.size(); ++i) {
+        candidates_grammar[i].code_points = cp_buf.data() + cp_offsets[i];
     }
 
     const auto rejects = llama_grammar_reject_candidates(*grammar.rules, grammar.stacks, candidates_grammar);
