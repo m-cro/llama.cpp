@@ -264,6 +264,10 @@ public:
         return item;
     }
 
+    void clear() {
+        this->c.clear();
+    }
+
     void pop() =  delete;
 };
 
@@ -1039,7 +1043,7 @@ struct llm_tokenizer_bpe_session {
         }
 
         for (const auto & word : word_collection) {
-            work_queue = llm_bigram_bpe::queue();
+            work_queue.clear();
             symbols.clear();
 
             int index = 0;
@@ -1113,16 +1117,18 @@ struct llm_tokenizer_bpe_session {
             }
         }
 
-        symbols = symbols_final;
+        symbols.swap(symbols_final);
 
         if (!symbols.empty()) {
+            std::string str;
+            std::string byte_str(1, '\0');
             for (int i = 0; i != -1; i = symbols[i].next) {
                 auto & symbol = symbols[i];
                 if (symbol.n == 0) {
                     continue;
                 }
 
-                const std::string str = std::string(symbol.text, symbol.n);
+                str.assign(symbol.text, symbol.n);
                 const auto token = vocab.text_to_token(str);
 
                 if (token == LLAMA_TOKEN_NULL && tok_pre == LLAMA_VOCAB_PRE_TYPE_SOPRANO) {
@@ -1131,7 +1137,7 @@ struct llm_tokenizer_bpe_session {
                     for (auto j = str.begin(); j != str.end(); ++j) {
                         llama_token token_multibyte = LLAMA_TOKEN_NULL;
                         if (tokenizer.pre.byte_encode) {
-                            std::string byte_str(1, *j);
+                            byte_str[0] = *j;
                             token_multibyte = vocab.text_to_token(byte_str);
                         } else {
                             // For non-byte-encoded BPE (e.g. gemma-4), byte tokens use <0xXX> format
@@ -4005,7 +4011,8 @@ void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer
         }
 
         // for each text fragment
-        std::forward_list<fragment_buffer_variant>::iterator it = buffer.begin();
+        auto prev = buffer.before_begin();
+        auto it   = buffer.begin();
         while (it != buffer.end()) {
             auto & fragment = (*it);
 
@@ -4025,13 +4032,14 @@ void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer
                     auto match = std::string_view(raw_text.data(), raw_text_base_offset + raw_text_base_length).find(text, raw_text_base_offset);
 
                     // no occurrences found, stop processing this fragment for a given special token
-                    if (match == std::string::npos) break;
+                    if (match == std::string::npos) {
+                        prev = it;
+                        break;
+                    }
 
 #ifdef PRETOKENIZERDEBUG
                     LLAMA_LOG_WARN("FF: (%ld %ld %ld) '%s'\n", raw_text->length(), raw_text_base_offset, raw_text_base_length, raw_text->substr(raw_text_base_offset, raw_text_base_length).c_str());
 #endif
-                    auto source = std::distance(buffer.begin(), it);
-
                     // if match is further than base offset
                     //  then we have some text to the left of it
                     if (match > raw_text_base_offset) {
@@ -4072,36 +4080,34 @@ void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer
                         }
 
                         if (right_reminder_length > 0) {
+                            const auto special_it = it;
                             buffer.emplace_after(it, raw_text, right_reminder_offset, right_reminder_length);
                             it++;
-                        }
+
+                            buffer.erase_after(prev);
+                            prev = special_it;
+
+                            // repeat for the right side
+                            raw_text_base_offset = right_reminder_offset;
+                            raw_text_base_length = right_reminder_length;
 
 #ifdef PRETOKENIZERDEBUG
-                        LLAMA_LOG_WARN("FR: (%ld %ld) '%s'\n", right_reminder_offset, right_reminder_length, raw_text->substr(right_reminder_offset, right_reminder_length).c_str());
+                            LLAMA_LOG_WARN("FR: (%ld %ld) '%s'\n", right_reminder_offset, right_reminder_length, raw_text->substr(right_reminder_offset, right_reminder_length).c_str());
+                            LLAMA_LOG_WARN("RR: (%ld %ld) '%s'\n", raw_text_base_offset, raw_text_base_length, raw_text->substr(raw_text_base_offset, raw_text_base_length).c_str());
 #endif
-
-                        if (source == 0) {
-                            buffer.erase_after(buffer.before_begin());
                         } else {
-                            buffer.erase_after(std::next(buffer.begin(), (source - 1)));
+                            buffer.erase_after(prev);
+                            prev = it;
+                            break;
                         }
-
-                        // repeat for the right side
-                        raw_text_base_offset = right_reminder_offset;
-                        raw_text_base_length = right_reminder_length;
-
-#ifdef PRETOKENIZERDEBUG
-                        LLAMA_LOG_WARN("RR: (%ld %ld) '%s'\n", raw_text_base_offset, raw_text_base_length, raw_text->substr(raw_text_base_offset, raw_text_base_length).c_str());
-#endif
                     } else {
-                        if (source == 0) {
-                            buffer.erase_after(buffer.before_begin());
-                        } else {
-                            buffer.erase_after(std::next(buffer.begin(), (source - 1)));
-                        }
+                        buffer.erase_after(prev);
+                        prev = it;
                         break;
                     }
                 }
+            } else {
+                prev = it;
             }
             it++;
         }
