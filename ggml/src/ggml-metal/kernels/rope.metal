@@ -59,7 +59,9 @@ kernel void kernel_rope_norm(
     const int i1 = tgpig[0];
 
     float corr_dims[2];
-    rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    if (args.ext_factor != 0.0f) {
+        rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    }
 
     device const int32_t * pos = (device const int32_t *) src1;
 
@@ -117,7 +119,9 @@ kernel void kernel_rope_neox(
     const int i1 = tgpig[0];
 
     float corr_dims[2];
-    rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    if (args.ext_factor != 0.0f) {
+        rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    }
 
     device const int32_t * pos = (device const int32_t *) src1;
 
@@ -175,7 +179,9 @@ kernel void kernel_rope_multi(
     const int i1 = tgpig[0];
 
     float corr_dims[2];
-    rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    if (args.ext_factor != 0.0f) {
+        rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    }
 
     device const int32_t * pos = (device const int32_t *) src1;
 
@@ -263,7 +269,9 @@ kernel void kernel_rope_vision(
     const int i1 = tgpig[0];
 
     float corr_dims[2];
-    rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    if (args.ext_factor != 0.0f) {
+        rope_yarn_corr_dims(args.n_dims, args.n_ctx_orig, args.freq_base, args.beta_fast, args.beta_slow, corr_dims);
+    }
 
     device const int32_t * pos = (device const int32_t *) src1;
 
